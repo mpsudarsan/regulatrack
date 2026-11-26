@@ -1,0 +1,92 @@
+version: '3.8'
+
+services:
+  # ============================================================================
+  # 1. MySQL Relational Database
+  # ============================================================================
+  mysql:
+    image: mysql:8
+    container_name: regulatrack-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-rootpassword}
+      MYSQL_DATABASE: ${DB_NAME:-regulatrack_db}
+      MYSQL_USER: ${DB_USER:-regulatrack_user}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-regulatrack_pass}
+      TZ: Asia/Kolkata
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u $$MYSQL_USER -p$$MYSQL_PASSWORD || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - regulatrack-network
+
+  # ============================================================================
+  # 2. RegulaTrack Spring Boot Core Service
+  # ============================================================================
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: regulatrack-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${DB_NAME:-regulatrack_db}?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata
+      SPRING_DATASOURCE_DRIVER: com.mysql.cj.jdbc.Driver
+      SPRING_DATASOURCE_USERNAME: ${DB_USER:-regulatrack_user}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-regulatrack_pass}
+      SPRING_JPA_DATABASE_PLATFORM: org.hibernate.dialect.MySQLDialect
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+      JWT_SECRET: ${JWT_SECRET:-dGhpc0lzQVZlcnlTZWN1cmVTZWNyZXRLZXlGb3JSZWd1bGFUcmFja1BsYXRmb3JtMjAyNg==}
+      JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-86400000}
+      AWS_S3_ENABLED: ${AWS_S3_ENABLED:-false}
+      AWS_S3_REGION: ${AWS_S3_REGION:-ap-south-1}
+      AWS_S3_BUCKET: ${AWS_S3_BUCKET:-regulatrack-compliance-reports}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      STORAGE_LOCAL_DIR: /app/reports
+      ALERT_REMINDER_HOURS: ${ALERT_REMINDER_HOURS:-20}
+      ALERT_EXPIRE_HOURS: ${ALERT_EXPIRE_HOURS:-24}
+      ALERT_SCHEDULER_INTERVAL: ${ALERT_SCHEDULER_INTERVAL:-3600000}
+      SUMMARY_CRON: ${SUMMARY_CRON:-0 0 23 * * *}
+      TZ: Asia/Kolkata
+    volumes:
+      - reports_data:/app/reports
+    expose:
+      - "8080"
+    networks:
+      - regulatrack-network
+
+  # ============================================================================
+  # 3. RegulaTrack React Frontend + Nginx Reverse Proxy
+  # ============================================================================
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: regulatrack-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - regulatrack-network
+
+volumes:
+  mysql_data:
+    driver: local
+  reports_data:
+    driver: local
+
+networks:
+  regulatrack-network:
+    driver: bridge
